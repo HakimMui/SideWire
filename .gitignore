@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# SwiftPM / macOS-Sender build outputs
+macOS-Sender/.build/
+macOS-Sender/.swiftpm/
+macOS-Sender/build/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# Android / Gradle build outputs
+Android-Receiver/.gradle/
+Android-Receiver/build/
+Android-Receiver/app/build/
+Android-Receiver/local.properties
+Android-Receiver/*.iml
+Android-Receiver/.idea/
+*.apk
+*.aab
+*.ap_
+*.dex
