@@ -248,6 +248,30 @@ class MainActivity : Activity(), SurfaceHolder.Callback, USBStreamServer.StreamL
 
         streamServer = USBStreamServer(
             surfaceProvider = { activeSurface },
+            displaySizeProvider = {
+                val dm = resources.displayMetrics
+                val realW = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    windowManager.currentWindowMetrics.bounds.width()
+                } else {
+                    @Suppress("DEPRECATION")
+                    val realDm = android.util.DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay.getRealMetrics(realDm)
+                    realDm.widthPixels
+                }
+                val realH = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    windowManager.currentWindowMetrics.bounds.height()
+                } else {
+                    @Suppress("DEPRECATION")
+                    val realDm = android.util.DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay.getRealMetrics(realDm)
+                    realDm.heightPixels
+                }
+                val w = if (realW > 0) realW else dm.widthPixels
+                val h = if (realH > 0) realH else dm.heightPixels
+                Pair(maxOf(w, h), minOf(w, h))
+            },
             listener = this
         ).also { it.start() }
     }
@@ -857,6 +881,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback, USBStreamServer.StreamL
         streamServer?.onSurfaceDestroyed()
     }
 
+    private fun readySubtitleText(): String {
+        val ip = USBStreamServer.getLocalWiFiIPv4()
+        return if (ip != null) {
+            "Hubungkan USB ke Mac • Wi-Fi: $ip"
+        } else {
+            "Hubungkan kabel USB ke Mac"
+        }
+    }
+
     // --- USBStreamServer.StreamListener ---
 
     override fun onWaitingForConnection() {
@@ -867,7 +900,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, USBStreamServer.StreamL
             mainHandler.removeCallbacks(hideControlsRunnable)
             mainHandler.removeCallbacks(longPressRunnable)
             statusTitle.text = "SideWire Ready"
-            statusSubtitle.text = "Hubungkan kabel USB ke Mac"
+            statusSubtitle.text = readySubtitleText()
             overlayContainer.visibility = View.VISIBLE
             controlsBar.visibility = View.VISIBLE
         }
@@ -901,7 +934,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, USBStreamServer.StreamL
             mainHandler.removeCallbacks(hideControlsRunnable)
             mainHandler.removeCallbacks(longPressRunnable)
             statusTitle.text = "SideWire Ready"
-            statusSubtitle.text = "Hubungkan kabel USB ke Mac"
+            statusSubtitle.text = readySubtitleText()
             overlayContainer.visibility = View.VISIBLE
             controlsBar.visibility = View.VISIBLE
         }

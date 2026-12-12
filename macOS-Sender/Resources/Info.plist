@@ -27,6 +27,8 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>SideWire memerlukan izin Screen Recording untuk menangkap layar virtual dan mengirimkannya ke tablet Android Anda via USB.</string>
+    <string>SideWire memerlukan izin Screen Recording untuk menangkap layar virtual dan mengirimkannya ke tablet Android Anda via USB atau Wi-Fi.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>SideWire memerlukan akses jaringan lokal untuk menemukan dan menghubungkan tablet Android secara nirkabel lewat Wi-Fi.</string>
 </dict>
 </plist>

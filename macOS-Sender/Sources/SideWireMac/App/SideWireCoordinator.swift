@@ -5,9 +5,16 @@ import CoreVideo
 import Foundation
 import SwiftUI
 
+enum ConnectionTransport: String, CaseIterable, Identifiable {
+    case usb = "USB"
+    case wifi = "Wi-Fi"
+
+    var id: String { rawValue }
+}
+
 enum SideWireState: Equatable {
     case waitingForDevice
-    case deviceReady(ConnectedAndroidDevice)
+    case deviceReady(String)
     case connecting(String)
     case streaming(fps: Int, mbps: Double, resolution: String)
     case error(String)
@@ -16,8 +23,8 @@ enum SideWireState: Equatable {
         switch self {
         case .waitingForDevice:
             return "Waiting for Huawei / Android Tablet"
-        case .deviceReady(let device):
-            return "Ready — \(device.model)"
+        case .deviceReady(let label):
+            return "Ready — \(label)"
         case .connecting(let msg):
             return msg
         case .streaming(let fps, let mbps, let res):
@@ -41,7 +48,19 @@ enum SideWireState: Equatable {
 @MainActor
 final class SideWireCoordinator: ObservableObject {
     @Published var state: SideWireState = .waitingForDevice
+    @Published var transport: ConnectionTransport = .usb {
+        didSet {
+            updateIdleState()
+        }
+    }
     @Published var connectedDevice: ConnectedAndroidDevice?
+    @Published var wifiDevice: DiscoveredWiFiDevice?
+    @Published var manualWiFiIP: String = UserDefaults.standard.string(forKey: "SideWire.ManualWiFiIP") ?? "" {
+        didSet {
+            UserDefaults.standard.set(manualWiFiIP, forKey: "SideWire.ManualWiFiIP")
+            updateIdleState()
+        }
+    }
     @Published var useAutoTabletResolution: Bool = true
     @Published var isPortrait: Bool = false
     @Published var selectedPreset: DisplayPreset = DisplayPreset.presets[0]
@@ -65,6 +84,7 @@ final class SideWireCoordinator: ObservableObject {
     @Published var lastError: String?
 
     private let adbBridge = ADBBridgeManager()
+    private let wifiDiscovery = WiFiDiscoveryManager()
     private let virtualDisplay = VirtualDisplayManager()
     private let builtInDisplay = BuiltInDisplayController()
     private let touchInjector = TouchInputInjector()
@@ -87,9 +107,35 @@ final class SideWireCoordinator: ObservableObject {
 
     var adbAvailable: Bool { adbBridge.adbPath != nil }
 
+    var resolvedWiFiHost: String? {
+        let trimmed = manualWiFiIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return wifiDevice?.ip
+    }
+
+    var canStartExtend: Bool {
+        switch transport {
+        case .usb:
+            return connectedDevice != nil
+        case .wifi:
+            return resolvedWiFiHost != nil
+        }
+    }
+
+    var activeDetectedLandscapeSize: (width: Int, height: Int)? {
+        switch transport {
+        case .usb:
+            return connectedDevice?.landscapeSize
+        case .wifi:
+            return wifiDevice?.landscapeSize ?? connectedDevice?.landscapeSize
+        }
+    }
+
     init() {
         setupADBCallbacks()
         adbBridge.startWatching()
+        setupWiFiDiscovery()
+        wifiDiscovery.startWatching()
 
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
@@ -102,6 +148,36 @@ final class SideWireCoordinator: ObservableObject {
         }
     }
 
+    private func setupWiFiDiscovery() {
+        wifiDiscovery.onDeviceChanged = { [weak self] found in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.wifiDevice = found
+                self.updateIdleState()
+            }
+        }
+    }
+
+    private func updateIdleState() {
+        guard !state.isStreaming && !state.isBusy else { return }
+        switch transport {
+        case .usb:
+            if let device = connectedDevice {
+                state = .deviceReady("\(device.model) (USB)")
+            } else {
+                state = .waitingForDevice
+            }
+        case .wifi:
+            if let wf = wifiDevice {
+                state = .deviceReady("\(wf.model) (\(wf.ip))")
+            } else if let host = resolvedWiFiHost {
+                state = .deviceReady("Wi-Fi \(host)")
+            } else {
+                state = .waitingForDevice
+            }
+        }
+    }
+
     private func setupADBCallbacks() {
         adbBridge.onDeviceConnected = { [weak self] device in
             Task { @MainActor [weak self] in
@@ -109,8 +185,8 @@ final class SideWireCoordinator: ObservableObject {
                 self.connectedDevice = device
                 self.lastError = nil
                 if !self.state.isStreaming && !self.state.isBusy {
-                    self.state = .deviceReady(device)
-                    if self.autoStartOnUSB {
+                    self.updateIdleState()
+                    if self.transport == .usb && self.autoStartOnUSB {
                         await self.startExtend()
                     }
                 }
@@ -121,8 +197,10 @@ final class SideWireCoordinator: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.connectedDevice = nil
-                await self.stopExtend()
-                self.state = .waitingForDevice
+                if self.transport == .usb {
+                    await self.stopExtend()
+                }
+                self.updateIdleState()
             }
         }
 
@@ -138,7 +216,7 @@ final class SideWireCoordinator: ObservableObject {
         let baseHeight: Int
         let hiDPI: Bool
 
-        if useAutoTabletResolution, let size = connectedDevice?.landscapeSize {
+        if useAutoTabletResolution, let size = activeDetectedLandscapeSize {
             baseWidth = size.width
             baseHeight = size.height
             hiDPI = true
@@ -156,14 +234,24 @@ final class SideWireCoordinator: ObservableObject {
 
     func startExtend() async {
         guard !state.isStreaming && !state.isBusy else { return }
-        guard let device = connectedDevice else {
-            lastError = "Tidak ada tablet USB yang terdeteksi."
-            return
+
+        let targetHost: String
+        switch transport {
+        case .usb:
+            guard connectedDevice != nil else {
+                lastError = "Tidak ada tablet USB yang terdeteksi."
+                return
+            }
+            targetHost = "127.0.0.1"
+        case .wifi:
+            guard let host = resolvedWiFiHost else {
+                lastError = "Tablet Wi-Fi belum ditemukan. Buka aplikasi SideWire di tablet atau masukkan IP-nya."
+                return
+            }
+            targetHost = host
         }
 
         lastError = nil
-        state = .connecting("Menyiapkan ADB & meluncurkan Receiver…")
-
         let target = resolvedTargetDisplay()
         let width = target.width
         let height = target.height
@@ -172,26 +260,35 @@ final class SideWireCoordinator: ObservableObject {
         let bitrate = selectedBitrateMbps
 
         do {
-            // 1. Setup ADB port forwarding and wake Android Receiver
-            try await Task.detached(priority: .userInitiated) { [adbBridge] in
-                try adbBridge.setupForwardAndLaunch(serial: device.serial, port: 27183)
-            }.value
+            // 1. If USB mode, setup ADB port forwarding and wake Android Receiver
+            if transport == .usb, let device = connectedDevice {
+                state = .connecting("Menyiapkan ADB & meluncurkan Receiver…")
+                try await Task.detached(priority: .userInitiated) { [adbBridge] in
+                    try adbBridge.setupForwardAndLaunch(serial: device.serial, port: 27183)
+                }.value
+            }
 
-            // 2. Connect TCP client with short retry window while Android app boots ServerSocket
-            state = .connecting("Menghubungkan ke SideWire Receiver…")
+            // 2. Connect TCP client off the MainActor so Wi-Fi timeouts never freeze the menu bar UI
+            state = .connecting("Menghubungkan ke SideWire Receiver (\(targetHost))…")
             let client = USBStreamClient()
             var connected = false
             var lastConnectError: Error?
 
-            for _ in 0..<15 {
+            let maxAttempts = (transport == .usb) ? 12 : 2
+            let timeoutMs: Int32 = (transport == .usb) ? 800 : 2000
+
+            for _ in 0..<maxAttempts {
                 do {
-                    try client.connect(
-                        host: "127.0.0.1",
-                        port: 27183,
-                        width: width,
-                        height: height,
-                        codec: codec
-                    )
+                    try await Task.detached(priority: .userInitiated) {
+                        try client.connect(
+                            host: targetHost,
+                            port: 27183,
+                            width: width,
+                            height: height,
+                            codec: codec,
+                            timeoutMs: timeoutMs
+                        )
+                    }.value
                     connected = true
                     break
                 } catch {
@@ -294,11 +391,7 @@ final class SideWireCoordinator: ObservableObject {
         } catch {
             lastError = error.localizedDescription
             await stopExtend()
-            if let device = connectedDevice {
-                state = .deviceReady(device)
-            } else {
-                state = .waitingForDevice
-            }
+            updateIdleState()
         }
     }
 
@@ -328,11 +421,8 @@ final class SideWireCoordinator: ObservableObject {
 
         virtualDisplay.destroyDisplay()
 
-        if let device = connectedDevice {
-            state = .deviceReady(device)
-        } else {
-            state = .waitingForDevice
-        }
+        state = .waitingForDevice
+        updateIdleState()
     }
 
     func refreshAccessibilityStatus() {

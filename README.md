@@ -7,7 +7,8 @@
 ## Fitur Utama
 
 ### Display & Video Pipeline
-- **HiDPI / Retina Virtual Display:** Menggunakan `CGVirtualDisplay` (via Objective-C shim) dengan mode 2x Retina scaling dan *auto-match* resolusi tablet melalui `adb shell wm size`.
+- **Dual Transport (USB + Direct Wi-Fi):** Mendukung koneksi kabel USB (`adb forward tcp:27183`) maupun **Direct Wi-Fi LAN / Hotspot** (`0.0.0.0:27183`) dengan **UDP Auto-Discovery** (port `27184`) dan input IP manual — cocok saat MacBook memakai baterai dan tidak ingin tersedot arus charging USB.
+- **HiDPI / Retina Virtual Display:** Menggunakan `CGVirtualDisplay` (via Objective-C shim) dengan mode 2x Retina scaling dan *auto-match* resolusi tablet melalui `adb shell wm size` atau UDP discovery.
 - **Hardware Real-Time Encoding & Decoding:** Apple `VideoToolbox` (HEVC / H.264, tanpa B-frames, `MaxFrameDelayCount = 0`) → raw Annex-B over TCP (`TCP_NODELAY`) → Android `MediaCodec` *zero-copy* langsung ke `SurfaceView`.
 - **Landscape & Portrait Penuh:** Mendukung orientasi *Landscape* maupun *Portrait* penuh (tanpa *letterbox*) dari sisi macOS maupun tombol rotasi di tablet (*Auto Landscape, Landscape 0°, Landscape 180°, Portrait, Auto Semua*).
 - **Live Color Warmth (True Tone Match):** Shader GPU Apple Silicon (`Metal`) langsung pada frame NV12 untuk menyamakan *white point* tablet dengan True Tone MacBook secara *real-time* (hitam tetap pekat), lengkap dengan preset *Native / Warm / True Tone*.

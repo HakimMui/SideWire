@@ -3,6 +3,8 @@ import Foundation
 
 enum USBStreamClientError: LocalizedError {
     case socketCreationFailed
+    case invalidHost(String)
+    case connectionTimedOut(String)
     case connectionFailed(Int32)
     case handshakeFailed
 
@@ -10,8 +12,12 @@ enum USBStreamClientError: LocalizedError {
         switch self {
         case .socketCreationFailed:
             return "Gagal membuat TCP socket."
+        case .invalidHost(let host):
+            return "Alamat IP tidak valid: \(host)"
+        case .connectionTimedOut(let host):
+            return "Timeout menghubungkan ke \(host):27183. Pastikan SideWire terbuka di tablet dan berada di Wi-Fi/Hotspot yang sama."
         case .connectionFailed(let code):
-            return "Gagal terhubung ke Android Receiver di 127.0.0.1:27183 (errno: \(code))."
+            return "Gagal terhubung ke Android Receiver (errno: \(code))."
         case .handshakeFailed:
             return "Gagal mengirim 16-byte handshake ke Android Receiver."
         }
@@ -19,16 +25,15 @@ enum USBStreamClientError: LocalizedError {
 }
 
 /// Full-duplex low-latency POSIX TCP socket client:
-/// - Sends binary SideWire video frames over `adb forward` (127.0.0.1:27183)
-/// - Receives 16-byte touch/scroll packets ("TOUC") back from Android
+/// - Non-blocking connect with explicit timeout (never freezes UI on unreachable Wi-Fi IPs)
+/// - Sends binary SideWire video frames over USB (`127.0.0.1:27183`) or Direct Wi-Fi (`<tabletIP>:27183`)
+/// - Receives 16-byte touch ("TOUC") and keyboard ("KEYB") packets back from Android
 final class USBStreamClient {
     private let sendQueue = DispatchQueue(label: "com.sidewire.tcp.send", qos: .userInteractive)
     private let recvQueue = DispatchQueue(label: "com.sidewire.tcp.recv", qos: .userInteractive)
+    private let fdLock = NSLock()
     private var socketFD: Int32 = -1
     private var isConnected = false
-    private let pendingLock = NSLock()
-    private var pendingPFrames = 0
-    private let maxPendingPFrames = 2
 
     var onDisconnect: ((String) -> Void)?
     var onBytesSent: ((Int, PacketFrameType) -> Void)?
@@ -40,7 +45,8 @@ final class USBStreamClient {
         port: UInt16 = 27183,
         width: Int,
         height: Int,
-        codec: VideoCodecOption
+        codec: VideoCodecOption,
+        timeoutMs: Int32 = 2000
     ) throws {
         disconnect()
 
@@ -60,7 +66,15 @@ final class USBStreamClient {
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian
-        inet_pton(AF_INET, host, &addr.sin_addr)
+        let validIP = inet_pton(AF_INET, host, &addr.sin_addr)
+        guard validIP == 1 else {
+            Darwin.close(fd)
+            throw USBStreamClientError.invalidHost(host)
+        }
+
+        // Perform non-blocking connect with poll() timeout so unreachable Wi-Fi IPs never hang for 75s
+        let origFlags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, origFlags | O_NONBLOCK)
 
         let connectResult = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
@@ -68,11 +82,37 @@ final class USBStreamClient {
             }
         }
 
-        guard connectResult == 0 else {
-            let err = errno
-            Darwin.close(fd)
-            throw USBStreamClientError.connectionFailed(err)
+        if connectResult < 0 {
+            if errno == EINPROGRESS {
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let pollRes = Darwin.poll(&pfd, 1, timeoutMs)
+                if pollRes == 0 {
+                    Darwin.close(fd)
+                    throw USBStreamClientError.connectionTimedOut(host)
+                } else if pollRes < 0 {
+                    let err = errno
+                    Darwin.close(fd)
+                    throw USBStreamClientError.connectionFailed(err)
+                }
+
+                var soError: Int32 = 0
+                var soLen = socklen_t(MemoryLayout<Int32>.size)
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &soLen)
+                if soError != 0 {
+                    Darwin.close(fd)
+                    throw USBStreamClientError.connectionFailed(soError)
+                }
+            } else {
+                let err = errno
+                Darwin.close(fd)
+                throw USBStreamClientError.connectionFailed(err)
+            }
         }
+
+        // Restore blocking mode + apply send timeout so stalled Wi-Fi links fail fast instead of deadlocking
+        _ = fcntl(fd, F_SETFL, origFlags)
+        var sendTimeout = timeval(tv_sec: 3, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, socklen_t(MemoryLayout<timeval>.size))
 
         // Send 16-byte Handshake Header: "SIDE" + Width + Height + Codec (Big-Endian)
         var handshake = Data(capacity: 16)
@@ -86,7 +126,7 @@ final class USBStreamClient {
             throw USBStreamClientError.handshakeFailed
         }
 
-        sendQueue.sync {
+        fdLock.withLock {
             self.socketFD = fd
             self.isConnected = true
         }
@@ -137,41 +177,41 @@ final class USBStreamClient {
     }
 
     func send(packet: EncodedPacket) {
-        // Never drop P-frames on a stateful inter-frame stream (dropping one corrupts all subsequent P-frames until the next IDR)
+        // Never drop P-frames on a stateful inter-frame stream
         sendQueue.async { [weak self] in
             guard let self else { return }
-            guard self.isConnected, self.socketFD >= 0 else { return }
+            let fd = self.fdLock.withLock { self.isConnected ? self.socketFD : -1 }
+            guard fd >= 0 else { return }
 
             var header = Data(capacity: 12)
             header.appendBigEndian(packet.frameType.rawValue)
             header.appendBigEndian(packet.ptsMs)
             header.appendBigEndian(UInt32(packet.annexBData.count))
 
-            let okHeader = self.writeAll(fd: self.socketFD, data: header)
-            let okBody = okHeader && self.writeAll(fd: self.socketFD, data: packet.annexBData)
+            let okHeader = self.writeAll(fd: fd, data: header)
+            let okBody = okHeader && self.writeAll(fd: fd, data: packet.annexBData)
 
             if okBody {
                 self.onBytesSent?(12 + packet.annexBData.count, packet.frameType)
             } else {
                 let err = errno
-                self.closeOnQueue()
+                self.disconnect()
                 self.onDisconnect?("Koneksi TCP terputus (errno: \(err))")
             }
         }
     }
 
     func disconnect() {
-        sendQueue.sync {
-            self.closeOnQueue()
-        }
-    }
-
-    private func closeOnQueue() {
-        isConnected = false
-        if socketFD >= 0 {
-            Darwin.shutdown(socketFD, SHUT_RDWR)
-            Darwin.close(socketFD)
+        // Immediately shutdown + close FD without waiting on sendQueue.sync so UI never deadlocks
+        let fdToClose = fdLock.withLock { () -> Int32 in
+            isConnected = false
+            let fd = socketFD
             socketFD = -1
+            return fd
+        }
+        if fdToClose >= 0 {
+            Darwin.shutdown(fdToClose, SHUT_RDWR)
+            Darwin.close(fdToClose)
         }
     }
 

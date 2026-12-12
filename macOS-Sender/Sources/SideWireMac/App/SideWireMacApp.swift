@@ -48,6 +48,34 @@ private struct MenuBarContentView: View {
 
             Divider()
 
+            // Connection Mode (USB vs Direct Wi-Fi)
+            Picker("Connection", selection: $coordinator.transport) {
+                ForEach(ConnectionTransport.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(coordinator.state.isStreaming || coordinator.state.isBusy)
+
+            if coordinator.transport == .wifi {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let wf = coordinator.wifiDevice {
+                        Text("Auto-detected: \(wf.model) (\(wf.ip))")
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                    } else {
+                        Text("Buka SideWire di tablet (Wi-Fi yang sama)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    TextField("IP Tablet manual (opsional, mis. 192.168.1.15)", text: $coordinator.manualWiFiIP)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                        .disabled(coordinator.state.isStreaming)
+                }
+            }
+
             // Primary Start / Stop button
             Button {
                 Task {
@@ -73,7 +101,7 @@ private struct MenuBarContentView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(coordinator.state.isStreaming ? .red : .accentColor)
-            .disabled(coordinator.connectedDevice == nil || coordinator.state.isBusy)
+            .disabled(!coordinator.canStartExtend || coordinator.state.isBusy)
 
             Divider()
 
@@ -96,7 +124,7 @@ private struct MenuBarContentView: View {
                     }
                     .font(.caption)
                     .disabled(coordinator.state.isStreaming)
-                } else if let size = coordinator.connectedDevice?.landscapeSize {
+                } else if let size = coordinator.activeDetectedLandscapeSize {
                     let displayW = coordinator.isPortrait ? min(size.width, size.height) : max(size.width, size.height)
                     let displayH = coordinator.isPortrait ? max(size.width, size.height) : min(size.width, size.height)
                     Text("Detected tablet: \(displayW)×\(displayH) HiDPI")

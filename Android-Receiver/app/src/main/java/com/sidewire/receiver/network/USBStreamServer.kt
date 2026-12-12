@@ -1,5 +1,6 @@
 package com.sidewire.receiver.network
 
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import android.view.Surface
@@ -8,8 +9,11 @@ import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.OutputStream
-import java.net.InetAddress
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -34,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class USBStreamServer(
     private val surfaceProvider: () -> Surface?,
+    private val displaySizeProvider: () -> Pair<Int, Int>,
     private val listener: StreamListener
 ) {
     interface StreamListener {
@@ -46,7 +51,31 @@ class USBStreamServer(
     companion object {
         private const val TAG = "SideWireServer"
         const val PORT = 27183
+        const val DISCOVERY_PORT = 27184
+        private const val DISCOVERY_REQUEST = "SIDEWIRE_DISCOVER"
         private const val MAGIC_SIDE = 0x53494445 // "SIDE"
+
+        fun getLocalWiFiIPv4(): String? {
+            return try {
+                val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+                var fallback: String? = null
+                for (ni in interfaces) {
+                    if (!ni.isUp || ni.isLoopback) continue
+                    for (addr in ni.inetAddresses) {
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            val ip = addr.hostAddress ?: continue
+                            if (ni.name.startsWith("wlan") || ni.name.startsWith("eth")) {
+                                return ip
+                            }
+                            if (fallback == null) fallback = ip
+                        }
+                    }
+                }
+                fallback
+            } catch (_: Exception) {
+                null
+            }
+        }
         private const val MAGIC_TOUC = 0x544F5543 // "TOUC"
         private const val MAGIC_KEYB = 0x4B455942 // "KEYB"
         private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
@@ -79,12 +108,15 @@ class USBStreamServer(
 
     private val running = AtomicBoolean(false)
     private var serverThread: Thread? = null
+    private var discoveryThread: Thread? = null
     private val touchExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "SideWire-TouchOut").apply { isDaemon = true }
     }
 
     @Volatile
     private var serverSocket: ServerSocket? = null
+    @Volatile
+    private var discoverySocket: DatagramSocket? = null
     @Volatile
     private var activeClientSocket: Socket? = null
     @Volatile
@@ -101,6 +133,13 @@ class USBStreamServer(
         }, "SideWire-TCPServer").apply {
             start()
         }
+
+        discoveryThread = Thread({
+            runDiscoveryLoop()
+        }, "SideWire-UDPDiscovery").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     fun stop() {
@@ -109,15 +148,22 @@ class USBStreamServer(
         activeOutputStream = null
         closeQuietly(activeClientSocket)
         closeQuietly(serverSocket)
+        try {
+            discoverySocket?.close()
+        } catch (_: Exception) {
+        }
+        discoverySocket = null
         activeDecoder?.release()
         activeDecoder = null
 
         serverThread?.interrupt()
+        discoveryThread?.interrupt()
         try {
             serverThread?.join(500)
         } catch (_: InterruptedException) {
         }
         serverThread = null
+        discoveryThread = null
         touchExecutor.shutdownNow()
     }
 
@@ -185,13 +231,49 @@ class USBStreamServer(
         }
     }
 
+    private fun runDiscoveryLoop() {
+        try {
+            val socket = DatagramSocket(null).apply {
+                reuseAddress = true
+                bind(InetSocketAddress(DISCOVERY_PORT))
+            }
+            discoverySocket = socket
+            val buf = ByteArray(256)
+            Log.i(TAG, "UDP discovery listening on 0.0.0.0:$DISCOVERY_PORT")
+
+            while (running.get()) {
+                val packet = DatagramPacket(buf, buf.size)
+                socket.receive(packet)
+                val msg = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
+                if (msg == DISCOVERY_REQUEST) {
+                    val (w, h) = displaySizeProvider()
+                    val model = Build.MODEL?.replace("|", "_") ?: "Android Tablet"
+                    val reply = "SIDEWIRE_HERE|$model|$w|$h".toByteArray(Charsets.UTF_8)
+                    val resp = DatagramPacket(reply, reply.size, packet.address, packet.port)
+                    socket.send(resp)
+                }
+            }
+        } catch (e: Exception) {
+            if (running.get()) {
+                Log.w(TAG, "UDP discovery stopped: ${e.message}")
+            }
+        } finally {
+            try {
+                discoverySocket?.close()
+            } catch (_: Exception) {
+            }
+            discoverySocket = null
+        }
+    }
+
     private fun runServerLoop() {
         try {
             val server = ServerSocket()
             server.reuseAddress = true
-            server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT))
+            // Bind to 0.0.0.0 so both USB (adb forward -> 127.0.0.1) and Direct Wi-Fi connections work
+            server.bind(InetSocketAddress(PORT))
             serverSocket = server
-            Log.i(TAG, "Listening on 127.0.0.1:$PORT")
+            Log.i(TAG, "Listening on 0.0.0.0:$PORT (USB + Wi-Fi)")
 
             while (running.get()) {
                 listener.onWaitingForConnection()
