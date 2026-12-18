@@ -1,0 +1,128 @@
+<Window x:Class="SideWireWindows.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SideWire"
+        Width="350"
+        Height="640"
+        ResizeMode="NoResize"
+        WindowStyle="ToolWindow"
+        Topmost="True"
+        Background="#1E1E22"
+        Foreground="#F2F2F7"
+        Closing="Window_Closing">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="14">
+            <!-- Header -->
+            <TextBlock Text="SideWire for Windows" FontSize="17" FontWeight="SemiBold" Foreground="White"/>
+            <TextBlock x:Name="StatusText" Text="Waiting for Huawei / Android Tablet" FontSize="12" Foreground="#A0A0A8" Margin="0,2,0,6" TextWrapping="Wrap"/>
+            <TextBlock x:Name="ErrorText" Visibility="Collapsed" FontSize="11" Foreground="#FF6B6B" Margin="0,0,0,8" TextWrapping="Wrap"/>
+
+            <!-- Transport Selector -->
+            <Grid Margin="0,2,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <RadioButton x:Name="UsbRadio" Content="USB (ADB)" IsChecked="True" GroupName="Transport"
+                             Foreground="White" Checked="Transport_Changed"/>
+                <RadioButton x:Name="WifiRadio" Grid.Column="2" Content="Wi-Fi (Direct)" GroupName="Transport"
+                             Foreground="White" Checked="Transport_Changed"/>
+            </Grid>
+
+            <!-- Wi-Fi Panel -->
+            <StackPanel x:Name="WifiPanel" Visibility="Collapsed" Margin="0,0,0,8">
+                <TextBlock x:Name="WifiDetectedText" Text="Buka SideWire di tablet (Wi-Fi yang sama)" FontSize="11" Foreground="#A0A0A8" Margin="0,0,0,4"/>
+                <TextBox x:Name="ManualIpBox" Background="#2C2C32" Foreground="White" BorderBrush="#44444C"
+                         Padding="6,4" FontSize="12" ToolTip="IP Tablet manual (opsional, mis. 192.168.1.15)"
+                         TextChanged="ManualIpBox_TextChanged"/>
+            </StackPanel>
+
+            <!-- Start / Stop Button -->
+            <Button x:Name="StartStopButton" Content="Start Extend" Height="34" FontWeight="SemiBold"
+                    Background="#0A84FF" Foreground="White" BorderThickness="0" Click="StartStopButton_Click"
+                    Margin="0,2,0,10"/>
+
+            <Separator Background="#33333A" Margin="0,0,0,10"/>
+
+            <!-- Target Monitor -->
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Target Display" FontSize="11" FontWeight="SemiBold" Foreground="#A0A0A8" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Refresh" FontSize="10" Padding="8,2" Background="#2C2C32" Foreground="White" BorderThickness="0" Click="RefreshDisplays_Click"/>
+            </Grid>
+            <ComboBox x:Name="DisplayCombo" Margin="0,0,0,8" FontSize="12"/>
+
+            <!-- Resolution & Orientation -->
+            <CheckBox x:Name="AutoResolutionCheck" Content="Auto-match tablet resolution" IsChecked="True"
+                      Foreground="White" FontSize="12" Margin="0,0,0,6" Checked="AutoResolution_Changed" Unchecked="AutoResolution_Changed"/>
+            <ComboBox x:Name="PresetCombo" Visibility="Collapsed" Margin="0,0,0,8" FontSize="12"/>
+
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <RadioButton x:Name="LandscapeRadio" Content="Landscape" IsChecked="True" GroupName="Orientation" Foreground="White"/>
+                <RadioButton x:Name="PortraitRadio" Grid.Column="2" Content="Portrait" GroupName="Orientation" Foreground="White"/>
+            </Grid>
+
+            <!-- Codec & Bitrate -->
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Codec" FontSize="11" Foreground="#A0A0A8" Margin="0,0,0,2"/>
+                    <ComboBox x:Name="CodecCombo" FontSize="12"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Bitrate" FontSize="11" Foreground="#A0A0A8" Margin="0,0,0,2"/>
+                    <ComboBox x:Name="BitrateCombo" FontSize="12"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Feature Toggles -->
+            <CheckBox x:Name="AutoStartUsbCheck" Content="Auto-start when USB plugged in" Foreground="White" FontSize="12" Margin="0,2,0,4"/>
+            <CheckBox x:Name="TabletOnlyCheck" Content="Tablet Only (Gelapkan layar laptop)" Foreground="White" FontSize="12" Margin="0,2,0,4"
+                      Checked="TabletOnly_Changed" Unchecked="TabletOnly_Changed"/>
+            <CheckBox x:Name="TouchEnabledCheck" Content="Touch &amp; Keyboard Input" IsChecked="True" Foreground="White" FontSize="12" Margin="0,2,0,8"/>
+
+            <Separator Background="#33333A" Margin="0,0,0,8"/>
+
+            <!-- Color Warmth (True Tone Match) -->
+            <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Color Warmth (True Tone)" FontSize="11" FontWeight="SemiBold" Foreground="#A0A0A8"/>
+                <TextBlock x:Name="WarmthValueText" Grid.Column="1" Text="0%" FontSize="11" Foreground="#A0A0A8"/>
+            </Grid>
+            <Slider x:Name="WarmthSlider" Minimum="-0.2" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                    Value="0.0" ValueChanged="WarmthSlider_ValueChanged" Margin="0,2,0,6"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                <Button Content="Native" Padding="10,3" Margin="0,0,6,0" FontSize="11" Background="#2C2C32" Foreground="White" BorderThickness="0" Click="WarmthNative_Click"/>
+                <Button Content="Warm" Padding="10,3" Margin="0,0,6,0" FontSize="11" Background="#2C2C32" Foreground="White" BorderThickness="0" Click="WarmthWarm_Click"/>
+                <Button Content="True Tone" Padding="10,3" FontSize="11" Background="#2C2C32" Foreground="White" BorderThickness="0" Click="WarmthTrueTone_Click"/>
+            </StackPanel>
+
+            <!-- Footer -->
+            <Separator Background="#33333A" Margin="0,0,0,8"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ToolsStatusText" FontSize="10" Foreground="#888892" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Quit SideWire" FontSize="11" Padding="8,3" Background="Transparent" Foreground="#A0A0A8" BorderThickness="0" Click="QuitButton_Click"/>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

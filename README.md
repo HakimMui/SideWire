@@ -123,3 +123,12 @@ open build/SideWire.app
 ### 3. Izin macOS (Sekali Saja)
 - **Screen Recording:** Diperlukan untuk menangkap layar virtual (`ScreenCaptureKit`).
 - **Accessibility:** Diperlukan untuk fitur **Touch Input** & **Keyboard Virtual** (`CGEvent`).
+
+### 4. Build & Jalankan Windows Sender (`Windows-Sender/`)
+- Tersedia build otomatis **self-contained Windows x64** (sudah membundel `adb.exe` & `ffmpeg.exe`) di tab **GitHub Actions → Build Windows Sender → Artifacts (`SideWire-Windows-x64`)**.
+- Atau build manual di Windows 10/11 (.NET 8 SDK):
+  ```powershell
+  cd Windows-Sender
+  dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist
+  ```
+- **Extended Virtual Display di Windows:** Untuk menambah layar kedua virtual tanpa monitor fisik tambahan (persis seperti `CGVirtualDisplay` di macOS), instal driver open-source [Virtual Display Driver (VDD)](https://github.com/VirtualDrivers/Virtual-Display-Driver) — SideWire Windows otomatis mendeteksi layar virtualnya dan menyesuaikan resolusi/orientasi Landscape/Portrait.

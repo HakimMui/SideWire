@@ -21,3 +21,8 @@ Android-Receiver/.idea/
 *.aab
 *.ap_
 *.dex
+
+# Windows / .NET build outputs
+Windows-Sender/bin/
+Windows-Sender/obj/
+dist/
