@@ -111,6 +111,7 @@ final class SideWireCoordinator: ObservableObject {
     private let touchInjector = TouchInputInjector()
     private let brightnessKeys = BrightnessKeyInterceptor()
     private let brightnessOSD = BrightnessOSDController()
+    private let dockWindowRefitter = DockWindowRefitter()
     private let warmthProcessor = ColorWarmthProcessor()
     private let warmthLock = NSLock()
     private var currentWarmthValue: Double = UserDefaults.standard.double(forKey: "SideWire.ColorWarmth")
@@ -427,6 +428,9 @@ final class SideWireCoordinator: ObservableObject {
                 }
             }
 
+            // Auto-refit maximized windows across monitors whenever Dock moves to/from SideWire
+            dockWindowRefitter.start()
+
             activeResolutionLabel = "\(width)×\(height) @\(uiScalePercent)%"
             state = .streaming(fps: 0, mbps: 0.0, resolution: activeResolutionLabel)
             startTelemetryTimer()
@@ -441,6 +445,7 @@ final class SideWireCoordinator: ObservableObject {
         stopTelemetryTimer()
         brightnessKeys.stop()
         brightnessOSD.hideImmediately()
+        dockWindowRefitter.stop()
         builtInDisplay.restoreBuiltInDisplay()
 
         if let engine = captureEngine {
