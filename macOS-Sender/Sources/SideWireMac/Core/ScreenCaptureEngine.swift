@@ -64,6 +64,10 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let config = SCStreamConfiguration()
         config.width = width
         config.height = height
+        config.scalesToFit = true
+        if #available(macOS 14.0, *) {
+            config.captureResolution = .best
+        }
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
         config.showsCursor = true
         config.queueDepth = 3
