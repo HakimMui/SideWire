@@ -72,13 +72,29 @@ final class VirtualDisplayManager {
         }
 
         self.handle = newHandle
+        let targetLogicalW = hiDPI ? alignedW / 2 : alignedW
+        let targetLogicalH = hiDPI ? alignedH / 2 : alignedH
+        let displayID = newHandle.displayID
+
         applyPreferredDisplayMode(
-            displayID: newHandle.displayID,
-            logicalWidth: hiDPI ? alignedW / 2 : alignedW,
-            logicalHeight: hiDPI ? alignedH / 2 : alignedH,
+            displayID: displayID,
+            logicalWidth: targetLogicalW,
+            logicalHeight: targetLogicalH,
             hiDPI: hiDPI
         )
-        return newHandle.displayID
+
+        // Re-apply after WindowServer finishes restoring cached per-display prefs (~350 ms)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.displayID == displayID else { return }
+            self.applyPreferredDisplayMode(
+                displayID: displayID,
+                logicalWidth: targetLogicalW,
+                logicalHeight: targetLogicalH,
+                hiDPI: hiDPI
+            )
+        }
+
+        return displayID
     }
 
     private func applyPreferredDisplayMode(displayID: CGDirectDisplayID, logicalWidth: Int, logicalHeight: Int, hiDPI: Bool) {
