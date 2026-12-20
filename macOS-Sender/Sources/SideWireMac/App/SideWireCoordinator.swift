@@ -73,9 +73,27 @@ final class SideWireCoordinator: ObservableObject {
         }
     }
     @Published var selectedPreset: DisplayPreset = DisplayPreset.presets[0]
-    @Published var selectedCodec: VideoCodecOption = .hevc
-    @Published var selectedBitrateMbps: Int = 35
-    @Published var autoStartOnUSB: Bool = false
+    @Published var selectedCodec: VideoCodecOption = {
+        let raw = UInt32(UserDefaults.standard.integer(forKey: "SideWire.Codec"))
+        return VideoCodecOption(rawValue: raw) ?? .h264
+    }() {
+        didSet {
+            UserDefaults.standard.set(Int(selectedCodec.rawValue), forKey: "SideWire.Codec")
+        }
+    }
+    @Published var selectedBitrateMbps: Int = {
+        let saved = UserDefaults.standard.integer(forKey: "SideWire.BitrateMbps")
+        return [15, 25, 35].contains(saved) ? saved : 25
+    }() {
+        didSet {
+            UserDefaults.standard.set(selectedBitrateMbps, forKey: "SideWire.BitrateMbps")
+        }
+    }
+    @Published var autoStartOnUSB: Bool = UserDefaults.standard.bool(forKey: "SideWire.AutoStartUSB") {
+        didSet {
+            UserDefaults.standard.set(autoStartOnUSB, forKey: "SideWire.AutoStartUSB")
+        }
+    }
     @Published var tabletOnlyMode: Bool = false {
         didSet {
             applyTabletOnlyStateIfStreaming()
