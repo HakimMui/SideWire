@@ -45,6 +45,7 @@ class USBStreamServer(
         fun onWaitingForConnection()
         fun onStreamConnected(width: Int, height: Int, codecType: Int)
         fun onFirstFrameRendered()
+        fun onBrightnessChanged(brightnessPercent: Int)
         fun onStreamDisconnected(reason: String?)
     }
 
@@ -54,6 +55,7 @@ class USBStreamServer(
         const val DISCOVERY_PORT = 27184
         private const val DISCOVERY_REQUEST = "SIDEWIRE_DISCOVER"
         private const val MAGIC_SIDE = 0x53494445 // "SIDE"
+        private const val FRAME_TYPE_BRIGHTNESS = 16
 
         fun getLocalWiFiIPv4(): String? {
             return try {
@@ -348,9 +350,20 @@ class USBStreamServer(
 
             while (running.get() && !client.isClosed) {
                 val frameType = input.readInt()
-                val ptsMs = input.readInt().toLong() and 0xFFFFFFFFL
+                val metaOrPts = input.readInt()
                 val payloadSize = input.readInt()
 
+                // Control packet: Hardware LCD brightness override (-1 = system default, 1..100 = percent)
+                if (frameType == FRAME_TYPE_BRIGHTNESS) {
+                    if (payloadSize > 0 && payloadSize <= MAX_PAYLOAD_BYTES) {
+                        if (payloadSize > payloadBuffer.size) payloadBuffer = ByteArray(payloadSize)
+                        input.readFully(payloadBuffer, 0, payloadSize)
+                    }
+                    listener.onBrightnessChanged(metaOrPts)
+                    continue
+                }
+
+                val ptsMs = metaOrPts.toLong() and 0xFFFFFFFFL
                 if (payloadSize <= 0 || payloadSize > MAX_PAYLOAD_BYTES) {
                     throw IllegalStateException("Invalid payload size: $payloadSize")
                 }

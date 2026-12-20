@@ -91,22 +91,25 @@
         return nil;
     }
 
+    // When hiDPI is enabled, physicalWidth/Height represent the 2x Retina backing store
+    // (logicalWidth = physicalWidth/2, logicalHeight = physicalHeight/2), enabling crisp
+    // fractional HiDPI supersampling (e.g. 1280x800 HiDPI @ 2560x1600 downscaled to 1920x1200).
     NSMutableArray<CGVirtualDisplayMode *> *modes = [NSMutableArray array];
     NSUInteger longEdge = MAX(physicalWidth, physicalHeight);
     NSUInteger shortEdge = MIN(physicalWidth, physicalHeight);
-    if (hiDPI && longEdge >= 1280 && shortEdge >= 720) {
-        // Logical 2x Retina mode first so macOS selects HiDPI crisp text scaling
+    if (hiDPI && longEdge >= 1000 && shortEdge >= 600) {
         CGVirtualDisplayMode *retinaLogicalMode =
             [[modeClass alloc] initWithWidth:physicalWidth / 2
                                       height:physicalHeight / 2
                                  refreshRate:refreshRate];
         [modes addObject:retinaLogicalMode];
+    } else {
+        CGVirtualDisplayMode *nativeMode =
+            [[modeClass alloc] initWithWidth:physicalWidth
+                                      height:physicalHeight
+                                 refreshRate:refreshRate];
+        [modes addObject:nativeMode];
     }
-    CGVirtualDisplayMode *nativeMode =
-        [[modeClass alloc] initWithWidth:physicalWidth
-                                  height:physicalHeight
-                             refreshRate:refreshRate];
-    [modes addObject:nativeMode];
 
     CGVirtualDisplaySettings *settings = [[settingsClass alloc] init];
     settings.hiDPI = hiDPI ? 1 : 0;

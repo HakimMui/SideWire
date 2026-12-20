@@ -20,6 +20,7 @@ private struct MenuBarContentView: View {
     @ObservedObject var coordinator: SideWireCoordinator
 
     private let bitrateOptions = [15, 25, 35]
+    private let scaleOptions = [100, 125, 150, 175, 200]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -124,12 +125,24 @@ private struct MenuBarContentView: View {
                     }
                     .font(.caption)
                     .disabled(coordinator.state.isStreaming)
-                } else if let size = coordinator.activeDetectedLandscapeSize {
-                    let displayW = coordinator.isPortrait ? min(size.width, size.height) : max(size.width, size.height)
-                    let displayH = coordinator.isPortrait ? max(size.width, size.height) : min(size.width, size.height)
-                    Text("Detected tablet: \(displayW)×\(displayH) HiDPI")
+                } else if coordinator.activeDetectedLandscapeSize != nil {
+                    let t = coordinator.resolvedTargetDisplay()
+                    Text("UI \(t.logicalWidth)×\(t.logicalHeight) \(t.hiDPI ? "HiDPI" : "1x") → Native \(t.streamWidth)×\(t.streamHeight)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("UI Scale (Native Resolution)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Picker("UI Scale", selection: $coordinator.uiScalePercent) {
+                        ForEach(scaleOptions, id: \.self) { scale in
+                            Text("\(scale)%").tag(scale)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(coordinator.state.isStreaming)
                 }
 
                 Picker("Orientation", selection: $coordinator.isPortrait) {
@@ -201,6 +214,35 @@ private struct MenuBarContentView: View {
                         Button("Native") { coordinator.colorWarmth = 0.0 }
                         Button("Warm") { coordinator.colorWarmth = 0.35 }
                         Button("True Tone") { coordinator.colorWarmth = 0.65 }
+                    }
+                    .font(.caption2)
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+
+                // Live Tablet Hardware LCD Backlight Brightness
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Tablet Brightness (LCD)")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        let pct = Int(coordinator.tabletBrightnessPercent.rounded())
+                        Text(coordinator.tabletBrightnessAuto ? "Auto" : "\(pct)%")
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Slider(value: $coordinator.tabletBrightnessPercent, in: 1...100, step: 1)
+                        .controlSize(.small)
+
+                    HStack(spacing: 6) {
+                        Button("Auto") { coordinator.setTabletBrightnessAuto() }
+                        Button("Min") { coordinator.tabletBrightnessPercent = 1 }
+                        Button("50%") { coordinator.tabletBrightnessPercent = 50 }
+                        Button("100%") { coordinator.tabletBrightnessPercent = 100 }
                     }
                     .font(.caption2)
                     .buttonStyle(.bordered)

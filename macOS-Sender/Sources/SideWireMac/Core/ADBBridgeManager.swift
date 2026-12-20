@@ -72,6 +72,21 @@ final class ADBBridgeManager {
         }
     }
 
+    /// Sets the tablet's real system hardware LCD backlight directly via ADB (`settings put system screen_brightness`).
+    /// Pass percent < 0 to enable auto-brightness mode, or 1..100 for manual hardware backlight level (1..255).
+    func setHardwareBrightness(serial: String, percent: Int) {
+        pollQueue.async { [weak self] in
+            guard let self else { return }
+            if percent < 0 {
+                _ = self.runADB(["-s", serial, "shell", "settings", "put", "system", "screen_brightness_mode", "1"])
+            } else {
+                let value = percent <= 1 ? 1 : max(1, min(255, Int(Double(percent) * 2.55)))
+                _ = self.runADB(["-s", serial, "shell", "settings", "put", "system", "screen_brightness_mode", "0"])
+                _ = self.runADB(["-s", serial, "shell", "settings", "put", "system", "screen_brightness", "\(value)"])
+            }
+        }
+    }
+
     // MARK: - Internal Polling
 
     private func pollDevices() {

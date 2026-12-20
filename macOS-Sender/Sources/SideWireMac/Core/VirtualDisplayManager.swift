@@ -72,7 +72,30 @@ final class VirtualDisplayManager {
         }
 
         self.handle = newHandle
+        applyPreferredDisplayMode(
+            displayID: newHandle.displayID,
+            logicalWidth: hiDPI ? alignedW / 2 : alignedW,
+            logicalHeight: hiDPI ? alignedH / 2 : alignedH,
+            hiDPI: hiDPI
+        )
         return newHandle.displayID
+    }
+
+    private func applyPreferredDisplayMode(displayID: CGDirectDisplayID, logicalWidth: Int, logicalHeight: Int, hiDPI: Bool) {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
+        guard let modes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode] else { return }
+
+        // Pick the exact HiDPI (2x pixelWidth) or 1x mode matching the requested logical size
+        let targetMode = modes.first { mode in
+            let isModeHiDPI = mode.pixelWidth >= mode.width * 2
+            return mode.width == logicalWidth && mode.height == logicalHeight && isModeHiDPI == hiDPI
+        } ?? modes.first { mode in
+            mode.width == logicalWidth && mode.height == logicalHeight
+        }
+
+        if let targetMode {
+            CGDisplaySetDisplayMode(displayID, targetMode, nil)
+        }
     }
 
     func destroyDisplay() {

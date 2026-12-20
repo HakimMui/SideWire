@@ -176,6 +176,24 @@ final class USBStreamClient {
         }
     }
 
+    /// Sends a 12-byte control packet (frameType = 16) to adjust the Android tablet's real hardware LCD backlight.
+    /// Pass -1 to restore system brightness, or 1..100 for hardware backlight percentage.
+    func sendBrightness(percent: Int) {
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            let fd = self.fdLock.withLock { self.isConnected ? self.socketFD : -1 }
+            guard fd >= 0 else { return }
+
+            let clamped = percent < 0 ? Int32(-1) : Int32(min(max(percent, 1), 100))
+            var header = Data(capacity: 12)
+            header.appendBigEndian(UInt32(16)) // FRAME_TYPE_BRIGHTNESS
+            header.appendBigEndian(UInt32(bitPattern: clamped))
+            header.appendBigEndian(UInt32(0))  // payloadSize = 0
+
+            _ = self.writeAll(fd: fd, data: header)
+        }
+    }
+
     func send(packet: EncodedPacket) {
         // Never drop P-frames on a stateful inter-frame stream
         sendQueue.async { [weak self] in

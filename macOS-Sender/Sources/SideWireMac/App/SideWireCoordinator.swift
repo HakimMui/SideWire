@@ -63,6 +63,15 @@ final class SideWireCoordinator: ObservableObject {
     }
     @Published var useAutoTabletResolution: Bool = true
     @Published var isPortrait: Bool = false
+    /// UI Scale percentage (100 = 1x native; 125/150/175/200 = crisp HiDPI 2x supersampled into native tablet resolution).
+    @Published var uiScalePercent: Int = {
+        let saved = UserDefaults.standard.integer(forKey: "SideWire.UIScalePercent")
+        return [100, 125, 150, 175, 200].contains(saved) ? saved : 150
+    }() {
+        didSet {
+            UserDefaults.standard.set(uiScalePercent, forKey: "SideWire.UIScalePercent")
+        }
+    }
     @Published var selectedPreset: DisplayPreset = DisplayPreset.presets[0]
     @Published var selectedCodec: VideoCodecOption = .hevc
     @Published var selectedBitrateMbps: Int = 35
@@ -81,6 +90,18 @@ final class SideWireCoordinator: ObservableObject {
             refreshLiveWarmthFrame()
         }
     }
+    /// Real hardware LCD backlight brightness on Android tablet (1..100 manual).
+    @Published var tabletBrightnessPercent: Double = {
+        let saved = UserDefaults.standard.double(forKey: "SideWire.TabletBrightness")
+        return saved >= 1 ? saved : 60
+    }() {
+        didSet {
+            tabletBrightnessAuto = false
+            UserDefaults.standard.set(tabletBrightnessPercent, forKey: "SideWire.TabletBrightness")
+            pushTabletBrightnessIfStreaming()
+        }
+    }
+    @Published var tabletBrightnessAuto: Bool = false
     @Published var lastError: String?
 
     private let adbBridge = ADBBridgeManager()
@@ -88,6 +109,8 @@ final class SideWireCoordinator: ObservableObject {
     private let virtualDisplay = VirtualDisplayManager()
     private let builtInDisplay = BuiltInDisplayController()
     private let touchInjector = TouchInputInjector()
+    private let brightnessKeys = BrightnessKeyInterceptor()
+    private let brightnessOSD = BrightnessOSDController()
     private let warmthProcessor = ColorWarmthProcessor()
     private let warmthLock = NSLock()
     private var currentWarmthValue: Double = UserDefaults.standard.double(forKey: "SideWire.ColorWarmth")
@@ -211,25 +234,30 @@ final class SideWireCoordinator: ObservableObject {
         }
     }
 
-    func resolvedTargetDisplay() -> (width: Int, height: Int, hiDPI: Bool) {
+    func resolvedTargetDisplay() -> (streamWidth: Int, streamHeight: Int, backingWidth: Int, backingHeight: Int, logicalWidth: Int, logicalHeight: Int, hiDPI: Bool) {
         let baseWidth: Int
         let baseHeight: Int
-        let hiDPI: Bool
 
         if useAutoTabletResolution, let size = activeDetectedLandscapeSize {
             baseWidth = size.width
             baseHeight = size.height
-            hiDPI = true
         } else {
             baseWidth = selectedPreset.width
             baseHeight = selectedPreset.height
-            hiDPI = selectedPreset.hiDPI
         }
 
-        let finalW = isPortrait ? min(baseWidth, baseHeight) : max(baseWidth, baseHeight)
-        let finalH = isPortrait ? max(baseWidth, baseHeight) : min(baseWidth, baseHeight)
-        // Even alignment for VideoToolbox 4:2:0
-        return (finalW & ~1, finalH & ~1, hiDPI)
+        let streamW = (isPortrait ? min(baseWidth, baseHeight) : max(baseWidth, baseHeight)) & ~1
+        let streamH = (isPortrait ? max(baseWidth, baseHeight) : min(baseWidth, baseHeight)) & ~1
+
+        if uiScalePercent <= 100 {
+            return (streamW, streamH, streamW, streamH, streamW, streamH, false)
+        }
+
+        let scale = Double(uiScalePercent) / 100.0
+        let logicalW = max(640, Int((Double(streamW) / scale).rounded()) & ~1)
+        let logicalH = max(360, Int((Double(streamH) / scale).rounded()) & ~1)
+        // 2x Retina backing store supersampled cleanly by ScreenCaptureKit down to native streamW x streamH
+        return (streamW, streamH, logicalW * 2, logicalH * 2, logicalW, logicalH, true)
     }
 
     func startExtend() async {
@@ -253,8 +281,10 @@ final class SideWireCoordinator: ObservableObject {
 
         lastError = nil
         let target = resolvedTargetDisplay()
-        let width = target.width
-        let height = target.height
+        let width = target.streamWidth
+        let height = target.streamHeight
+        let backingWidth = target.backingWidth
+        let backingHeight = target.backingHeight
         let hiDPI = target.hiDPI
         let codec = selectedCodec
         let bitrate = selectedBitrateMbps
@@ -320,11 +350,11 @@ final class SideWireCoordinator: ObservableObject {
             }
             self.streamClient = client
 
-            // 3. Create HiDPI Virtual Display
-            state = .connecting("Membuat layar virtual \(width)×\(height)…")
+            // 3. Create Virtual Display (2x Retina backing store for crisp fractional HiDPI scaling)
+            state = .connecting("Membuat layar virtual \(target.logicalWidth)×\(target.logicalHeight) (\(uiScalePercent)%)…")
             let displayID = try virtualDisplay.createDisplay(
-                width: width,
-                height: height,
+                width: backingWidth,
+                height: backingHeight,
                 hiDPI: hiDPI,
                 refreshRate: 60.0
             )
@@ -385,7 +415,19 @@ final class SideWireCoordinator: ObservableObject {
                 builtInDisplay.enableTabletOnly(virtualDisplayID: displayID)
             }
 
-            activeResolutionLabel = "\(width)×\(height)\(hiDPI ? " HiDPI" : "")"
+            // Sync saved hardware LCD brightness to the tablet immediately (without popping OSD on connect)
+            pushTabletBrightnessIfStreaming(forceClient: client, showOSD: false)
+
+            // Intercept Mac keyboard Brightness Down/Up keys when cursor is on the tablet display
+            brightnessKeys.start(displayID: displayID) { [weak self] delta in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let next = min(max(self.tabletBrightnessPercent + Double(delta), 1), 100)
+                    self.tabletBrightnessPercent = next
+                }
+            }
+
+            activeResolutionLabel = "\(width)×\(height) @\(uiScalePercent)%"
             state = .streaming(fps: 0, mbps: 0.0, resolution: activeResolutionLabel)
             startTelemetryTimer()
         } catch {
@@ -397,6 +439,8 @@ final class SideWireCoordinator: ObservableObject {
 
     func stopExtend() async {
         stopTelemetryTimer()
+        brightnessKeys.stop()
+        brightnessOSD.hideImmediately()
         builtInDisplay.restoreBuiltInDisplay()
 
         if let engine = captureEngine {
@@ -440,6 +484,36 @@ final class SideWireCoordinator: ObservableObject {
             builtInDisplay.enableTabletOnly(virtualDisplayID: displayID)
         } else {
             builtInDisplay.restoreBuiltInDisplay()
+        }
+    }
+
+    func setTabletBrightnessAuto() {
+        tabletBrightnessAuto = true
+        let client = state.isStreaming ? streamClient : nil
+        client?.sendBrightness(percent: -1)
+        if let serial = connectedDevice?.serial {
+            adbBridge.setHardwareBrightness(serial: serial, percent: -1)
+        }
+        if state.isStreaming {
+            brightnessOSD.show(percent: 50, isAuto: true, onDisplayID: virtualDisplay.displayID)
+        }
+    }
+
+    private func pushTabletBrightnessIfStreaming(forceClient: USBStreamClient? = nil, showOSD: Bool = true) {
+        let clamped = max(1, min(100, Int(tabletBrightnessPercent.rounded())))
+        let targetPercent = tabletBrightnessAuto ? -1 : clamped
+
+        // 1. Over TCP (works on both USB and Wi-Fi via Android WindowManager.screenBrightness)
+        let client = forceClient ?? (state.isStreaming ? streamClient : nil)
+        client?.sendBrightness(percent: targetPercent)
+
+        // 2. Over ADB when USB is connected (directly drives Huawei system hardware LCD backlight)
+        if let serial = connectedDevice?.serial {
+            adbBridge.setHardwareBrightness(serial: serial, percent: targetPercent)
+        }
+
+        if showOSD && state.isStreaming {
+            brightnessOSD.show(percent: clamped, isAuto: tabletBrightnessAuto, onDisplayID: virtualDisplay.displayID)
         }
     }
 

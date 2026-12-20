@@ -926,8 +926,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback, USBStreamServer.StreamL
         }
     }
 
+    override fun onBrightnessChanged(brightnessPercent: Int) {
+        runOnUiThread {
+            val lp = window.attributes
+            lp.screenBrightness = if (brightnessPercent < 0) {
+                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            } else {
+                (brightnessPercent.coerceIn(1, 100) / 100f)
+            }
+            window.attributes = lp
+            android.util.Log.i("SideWireServer", "Applied window LCD brightness: $brightnessPercent%")
+        }
+    }
+
     override fun onStreamDisconnected(reason: String?) {
         runOnUiThread {
+            // Restore system brightness when Mac disconnects
+            val lp = window.attributes
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+
             isStreamingActive = false
             stopFling()
             hideSoftKeyboard()
